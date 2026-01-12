@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Stickman Roof Runner - Spider Edition</title>
+    <style>
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #000; font-family: 'Segoe UI', Arial, sans-serif;
+            touch-action: none; user-select: none;
+        }
+        canvas { display: block; }
+        #ui-overlay {
+            position: absolute; top: 20px; left: 0; width: 100%;
+            text-align: center; color: white; pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+        }
+        #score-val { font-size: 36px; font-weight: bold; color: #00d2ff; }
+        
+        .controls {
+            position: absolute; bottom: 30px; width: 100%;
+            display: flex; justify-content: space-around; padding: 0 10px;
+            box-sizing: border-box;
+        }
+        .btn {
+            width: 80px; height: 80px; background: rgba(255, 255, 255, 0.15);
+            border: 3px solid rgba(255, 255, 255, 0.4); border-radius: 50%;
+            display: flex; flex-direction: column; align-items: center;
+            justify-content: center; color: white; font-weight: bold; font-size: 10px;
+            backdrop-filter: blur(5px);
+        }
+        #btn-shoot { border-color: #ff4757; color: #ff4757; }
+        #btn-jump { border-color: #2ed573; color: #2ed573; }
+        #btn-web { border-color: #ffffff; color: #ffffff; }
+
+        #menu {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.95); padding: 40px; border-radius: 20px;
+            text-align: center; color: white; border: 3px solid #ff4757;
+            display: none; z-index: 100; min-width: 250px;
+        }
+        button.restart {
+            padding: 15px 40px; font-size: 20px; background: #2ed573;
+            border: none; border-radius: 10px; color: white; font-weight: bold;
+            cursor: pointer; margin-top: 20px; box-shadow: 0 4px 0 #1e9650;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-overlay">
+        <div>SKOR</div>
+        <div id="score-val">0</div>
+        <div id="status-effect" style="color: #fffa65; font-size: 14px; height: 20px;"></div>
+    </div>
+
+    <div id="menu">
+        <h1 style="color: #ff4757; margin-top: 0;">GAME OVER</h1>
+        <p id="final-score" style="font-size: 24px;">Skor: 0</p>
+        <button class="restart" onclick="restartGame()">COBA LAGI</button>
+    </div>
+
+    <div class="controls">
+        <div id="btn-jump" class="btn">LOMPAT</div>
+        <div id="btn-web" class="btn">JARING</div>
+        <div id="btn-shoot" class="btn">TEMBAK</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score-val');
+        const statusDisplay = document.getElementById('status-effect');
+        const menu = document.getElementById('menu');
+
+        let score = 0;
+        let gameActive = true;
+        let baseSpeed = 6;
+        let gameSpeed = 6;
+        let gravity = 0.7;
+        let platforms = [];
+        let monsters = [];
+        let bullets = [];
+        let items = [];
+        let isWebbing = false;
+        let boostTimer = 0;
+
+        const player = {
+            x: 100, y: 0, width: 24, height: 44,
+            dy: 0, jumpForce: -14, jumps: 0, maxJumps: 2
+        };
+
+        function init() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            score = 0;
+            baseSpeed = 6;
+            gameSpeed = 6;
+            gameActive = true;
+            boostTimer = 0;
+            isWebbing = false;
+            menu.style.display = 'none';
+            scoreDisplay.innerText = "0";
+            
+            platforms = [{ x: 0, y: canvas.height - 200, w: canvas.width, h: canvas.height, type: 'normal' }];
+            monsters = [];
+            bullets = [];
+            items = [];
+            player.y = platforms[0].y - player.height;
+            player.dy = 0;
+
+            for(let i = 0; i < 6; i++) spawnPlatform();
+            animate();
+        }
+
+        function spawnPlatform() {
+            const last = platforms[platforms.length - 1];
+            const gap = 150 + Math.random() * 100;
+            const w = 200 + Math.random() * 200;
+            let y = last.y + (Math.random() * 200 - 100);
+            y = Math.max(canvas.height * 0.4, Math.min(canvas.height - 180, y));
+
+            const newP = { x: last.x + last.w + gap, y: y, w: w, h: canvas.height, type: Math.random() > 0.8 ? 'crumbling' : 'normal', falling: false, fallSpeed: 0 };
+            platforms.push(newP);
+
+            // Spawn Monster
+            if (Math.random() > 0.5) {
+                monsters.push({
+                    x: newP.x + (newP.w / 2),
+                    y: Math.random() > 0.7 ? newP.y - 120 : newP.y - 35,
+                    size: 30, alive: true, type: Math.random() > 0.7 ? 'flying' : 'walker', offset: Math.random() * 6
+                });
+            }
+
+            // Spawn Items (Energy/Boost Drink)
+            if (Math.random() > 0.6) {
+                items.push({
+                    x: newP.x + (newP.w / 2),
+                    y: newP.y - 50,
+                    w: 20, h: 30,
+                    type: Math.random() > 0.5 ? 'energy' : 'boost',
+                    collected: false
+                });
+            }
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            // Handle Boost
+            if (boostTimer > 0) {
+                boostTimer--;
+                gameSpeed = baseSpeed * 2;
+                statusDisplay.innerText = "BOOST ACTIVE!";
+            } else {
+                gameSpeed = baseSpeed;
+                statusDisplay.innerText = "";
+                baseSpeed += 0.001;
+            }
+
+            // Web Mechanic (Spider-man effect)
+            if (isWebbing) {
+                player.dy = -10; // Menarik ke atas
+                player.jumps = 1; 
+            } else {
+                player.dy += gravity;
+            }
+
+            player.y += player.dy;
+
+            platforms.forEach(p => {
+                p.x -= gameSpeed;
+                if (p.type === 'crumbling' && p.falling) {
+                    p.fallSpeed += 0.5; p.y += p.fallSpeed;
+                }
+                // Collision
+                if (player.x + player.width > p.x && player.x < p.x + p.w &&
+                    player.y + player.height > p.y && player.y + player.height < p.y + player.dy + 15 && player.dy >= 0) {
+                    player.y = p.y - player.height;
+                    player.dy = 0; player.jumps = 0;
+                    if (p.type === 'crumbling') p.falling = true;
+                }
+            });
+
+            // Items
+            items.forEach(it => {
+                it.x -= gameSpeed;
+                if (!it.collected && player.x < it.x + it.w && player.x + player.width > it.x && player.y < it.y + it.h && player.y + player.height > it.y) {
+                    it.collected = true;
+                    if (it.type === 'energy') score += 50;
+                    if (it.type === 'boost') boostTimer = 180; // 3 detik
+                    scoreDisplay.innerText = score;
+                }
+            });
+
+            // Monster & Bullets
+            bullets.forEach((b, bi) => {
+                b.x += 15;
+                monsters.forEach(m => {
+                    if (m.alive && b.x > m.x && b.x < m.x + m.size && b.y > m.y && b.y < m.y + m.size) {
+                        m.alive = false; bullets.splice(bi, 1); score += 10;
+                    }
+                });
+            });
+
+            monsters.forEach(m => {
+                m.x -= gameSpeed;
+                if (m.alive && player.x < m.x + m.size && player.x + player.width > m.x && player.y < m.y + m.size && player.y + player.height > m.y) gameOver();
+            });
+
+            if (platforms[0].x + platforms[0].w < 0) { platforms.shift(); spawnPlatform(); score++; scoreDisplay.innerText = score; }
+            if (player.y > canvas.height || player.y < -100) gameOver();
+        }
+
+        function draw() {
+            ctx.fillStyle = '#020111'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Web Line
+            if (isWebbing) {
+                ctx.strokeStyle = "white"; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.moveTo(player.x + player.width/2, player.y);
+                ctx.lineTo(player.x + 100, -50); ctx.stroke();
+            }
+
+            platforms.forEach(p => {
+                ctx.fillStyle = p.type === 'crumbling' ? '#4d0000' : '#111';
+                ctx.fillRect(p.x, p.y, p.w, p.h);
+                ctx.fillStyle = p.type === 'crumbling' ? '#ff4757' : '#2ed573';
+                ctx.fillRect(p.x, p.y, p.w, 5);
+            });
+
+            items.forEach(it => {
+                if (it.collected) return;
+                ctx.fillStyle = it.type === 'energy' ? '#fffa65' : '#00d2ff';
+                ctx.fillRect(it.x, it.y, it.w, it.h);
+                ctx.fillStyle = 'white'; ctx.fillRect(it.x + 5, it.y + 5, it.w - 10, 5);
+            });
+
+            monsters.forEach(m => {
+                if (!m.alive) return;
+                ctx.fillStyle = '#ff4757'; ctx.fillRect(m.x, m.y, m.size, m.size);
+            });
+
+            bullets.forEach(b => { ctx.fillStyle = 'yellow'; ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI*2); ctx.fill(); });
+
+            // Stickman
+            ctx.strokeStyle = "white"; ctx.lineWidth = 3;
+            let px = player.x + player.width/2, py = player.y + 20;
+            ctx.beginPath(); ctx.arc(px, py - 15, 7, 0, Math.PI*2); ctx.stroke(); // Head
+            ctx.beginPath(); ctx.moveTo(px, py - 8); ctx.lineTo(px, py + 10); ctx.stroke(); // Body
+            ctx.restore();
+            
+            // Legs movement logic
+            let legMove = Math.sin(Date.now()/100) * 10;
+            ctx.beginPath(); ctx.moveTo(px, py+10); ctx.lineTo(px-legMove, py+22); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(px, py+10); ctx.lineTo(px+legMove, py+22); ctx.stroke();
+        }
+
+        function animate() { if (gameActive) { update(); draw(); requestAnimationFrame(animate); } }
+
+        function jump() { if (player.jumps < player.maxJumps) { player.dy = player.jumpForce; player.jumps++; } }
+        function shoot() { bullets.push({ x: player.x + 30, y: player.y + 20 }); }
+        function startWeb() { isWebbing = true; }
+        function endWeb() { isWebbing = false; }
+
+        function gameOver() { gameActive = false; menu.style.display = 'block'; document.getElementById('final-score').innerText = "Skor: " + score; }
+        function restartGame() { init(); }
+
+        // Controls
+        window.addEventListener('keydown', e => {
+            if (e.code === 'Space') jump();
+            if (e.code === 'KeyF') shoot();
+            if (e.key === 'Shift') startWeb();
+        });
+        window.addEventListener('keyup', e => { if (e.key === 'Shift') endWeb(); });
+
+        document.getElementById('btn-jump').ontouchstart = e => { e.preventDefault(); jump(); };
+        document.getElementById('btn-shoot').ontouchstart = e => { e.preventDefault(); shoot(); };
+        document.getElementById('btn-web').ontouchstart = e => { e.preventDefault(); startWeb(); };
+        document.getElementById('btn-web').ontouchend = e => { e.preventDefault(); endWeb(); };
+
+        window.onload = init;
+    </script>
+</body>
+</html>
